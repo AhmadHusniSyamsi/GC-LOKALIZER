@@ -1,0 +1,265 @@
+{% extends 'base.html' %}
+{% block content %}
+<div class="container my-5">
+  <h2 class="mb-4 fw-bold text-center">GROUND CHECK LOCALIZER PERFORMANCE CURVE</h2>
+
+  <form id="groundCheckForm">
+    <div class="row mb-3">
+      <div class="col-md-6">
+        <label class="form-label fw-bold">Lokasi:</label>
+        <select name="lokasi" class="form-select" required>
+          <option value="Airnav Surabaya">AirNav Surabaya</option>
+          <option value="Airnav Malang">AirNav Malang</option>
+          <option value="Airnav Dhoho">AirNav Dhoho</option>
+        </select>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label fw-bold">Tanggal:</label>
+        <input type="date" name="tanggal" class="form-control" required>
+      </div>
+    </div>
+
+    <!-- Tabel Input -->
+    <div class="table-responsive">
+      <table class="table table-bordered text-center align-middle">
+        <thead class="table-light">
+          <tr>
+            <th rowspan="2">FREQ</th>
+            <th rowspan="2">JARAK (M)</th>
+            <th rowspan="2">DEGREE (°)</th>
+            <th colspan="6">TX 1</th>
+            <th colspan="6">TX 2</th>
+          </tr>
+          <tr>
+            <th>DDM (%)</th><th>DDM (µA)</th><th>SUM (%)</th>
+            <th>MOD 90 Hz</th><th>MOD 150 Hz</th><th>RF LEVEL (dB)</th>
+            <th>DDM (%)</th><th>DDM (µA)</th><th>SUM (%)</th>
+            <th>MOD 90 Hz</th><th>MOD 150 Hz</th><th>RF LEVEL (dB)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% set data_90hz = [
+            ("210.1", "35°"), ("173.2", "30°"), ("139.9", "25°"),
+            ("109.2", "20°"), ("80.4", "15°"), ("52.9", "10°"),
+            ("26.2", "5°"), ("9.7", "1.85°")
+          ] %}
+          {% set data_150hz = [
+            ("9.7", "1.85°"), ("26.2", "5°"), ("52.9", "10°"),
+            ("80.4", "15°"), ("109.2", "20°"), ("139.9", "25°"),
+            ("173.2", "30°"), ("210.1", "35°")
+          ] %}
+
+          {% for jarak, degree in data_90hz %}
+          <tr>
+            {% if loop.first %}<td rowspan="{{ data_90hz|length }}">90 Hz</td>{% endif %}
+            <td>{{ jarak }}</td>
+            <td>{{ degree }}</td>
+            {% for i in range(12) %}
+            <td><input type="number" step="any" style="min-width:90px;" class="form-control" name="hz90_{{ loop.index0 }}_{{ i }}"></td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+
+          <tr>
+            <td></td>
+            <td>0</td>
+            <td>0°</td>
+            {% for i in range(12) %}
+            <td><input type="number" step="any" style="min-width:90px;" class="form-control" name="center_{{ i }}"></td>
+            {% endfor %}
+          </tr>
+
+          {% for jarak, degree in data_150hz %}
+          <tr>
+            {% if loop.first %}<td rowspan="{{ data_150hz|length }}">150 Hz</td>{% endif %}
+            <td>{{ jarak }}</td>
+            <td>{{ degree }}</td>
+            {% for i in range(12) %}
+            <td><input type="number" step="any" style="min-width:90px;" class="form-control" name="hz150_{{ loop.index0 }}_{{ i }}"></td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Tombol Generate Grafik -->
+    <div class="text-end mb-4">
+      <button type="submit" class="btn btn-primary">Generate Grafik </button>
+    </div>
+
+    <!-- Grafik TX1 -->
+    <div class="my-4 p-3" style="background:white; border-radius:10px;">
+      <canvas id="chartTx1"></canvas>
+    </div>
+    <!-- Grafik TX2 -->
+    <div class="my-4 p-3" style="background:white; border-radius:10px;">
+      <canvas id="chartTx2"></canvas>
+    </div>
+
+    <!-- Teknisi dan Paraf -->
+    <div class="row mt-4">
+      <div class="col-md-6">
+        <h5 class="fw-bold">Teknisi On Duty:</h5>
+        <div id="teknisi-container">
+          <input type="text" name="teknisi[]" class="form-control mb-2" placeholder="Teknisi 1">
+        </div>
+        <button type="button" class="btn btn-sm btn-outline-primary" onclick="addField('teknisi')">+ Tambah Teknisi</button>
+      </div>
+
+    <div class="mt-4 text-end">
+      <button type="submit" class="btn btn-success">Simpan Data</button>
+    </div>
+  </form>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-annotation@1.4.0"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0"></script>
+
+<script>
+function addField(type) {
+    let container = document.getElementById(type + '-container');
+    let count = container.querySelectorAll('input').length + 1;
+    let input = document.createElement('input');
+    input.type = 'text';
+    input.name = type + '[]';
+    input.className = 'form-control mb-2';
+    input.placeholder = (type.charAt(0).toUpperCase() + type.slice(1)) + ' ' + count;
+    container.appendChild(input);
+}
+
+document.getElementById('groundCheckForm').addEventListener('submit', function(e) {
+    e.preventDefault();
+
+    // Urutan degree
+    let degrees = ["35°","30°","25°","20°","15°","10°","5°","1.85°","0°","1.85°","5°","10°","15°","20°","25°","30°","35°"];
+    let tx1 = [];
+    let tx2 = [];
+
+    // Ambil semua baris input (DDM TX1 = kolom pertama setelah degree, TX2 = kolom ketujuh setelah degree)
+    let allRows = document.querySelectorAll('tbody tr');
+    let degreeCount = 0;
+
+    allRows.forEach(row => {
+        let inputs = row.querySelectorAll('input[type="number"]');
+        if (inputs.length >= 7) {
+            let valTx1 = parseFloat(inputs[0].value) || 0; // kolom DDM (%) TX1
+            let valTx2 = parseFloat(inputs[6].value) || 0; // kolom DDM (%) TX2
+            tx1.push(valTx1);
+            tx2.push(valTx2);
+            degreeCount++;
+        }
+    });
+
+    // Render Chart TX1
+    new Chart(document.getElementById('chartTx1').getContext('2d'), {
+        type: 'line',
+        data: {
+            labels: degrees,
+            datasets: [{
+                label: 'TX 1 ',
+                data: tx1,
+                borderColor: 'blue',
+                backgroundColor: 'rgba(0,0,255,0.1)',
+                pointBackgroundColor: 'blue',
+                pointRadius: 4,
+                fill: false,
+                tension: 0.2
+            }]
+        },
+        options: {
+            responsive: true,
+            plugins: {
+                title: {
+                    display: true,
+                    text: 'TX 1 Ground Performance Curve',
+                    font: { size: 18, weight: 'bold' },
+                    padding: { top: 10, bottom: 20 }
+                },
+                datalabels: {
+                    color: 'black',
+                    align: 'top',
+                    font: { weight: 'bold' },
+                    formatter: value => value.toFixed(2)
+                },
+                annotation: {
+                        annotations: {
+                            verticalLine: {
+                                type: 'line',
+                                xMin: degrees.indexOf("0°"),
+                                xMax: degrees.indexOf("0°"),
+                                borderColor: 'black',
+                                borderWidth: 2
+                            },
+                            horizontalLine: {
+                                type: 'line',
+                                yMin: 0,
+                                yMax: 0,
+                                borderColor: 'black',
+                                borderWidth: 2
+                            }
+                        }
+                    }
+                },
+        },
+        plugins: [ChartDataLabels]
+    });
+
+    // Render Chart TX2
+    new Chart(document.getElementById('chartTx2').getContext('2d'), {
+        type: 'line',
+        data: {
+            labels: degrees,
+            datasets: [{
+                label: 'TX 2',
+                data: tx2,
+                borderColor: 'red',
+                backgroundColor: 'rgba(255,0,0,0.1)',
+                pointBackgroundColor: 'red',
+                pointRadius: 4,
+                fill: false,
+                tension: 0.2
+            }]
+        },
+        options: {
+            responsive: true,
+            plugins: {
+                title: {
+                    display: true,
+                    text: 'TX 2  Ground Performance Curve',
+                    font: { size: 18, weight: 'bold' },
+                    padding: { top: 10, bottom: 20 }
+                },
+                datalabels: {
+                    color: 'black',
+                    align: 'top',
+                    font: { weight: 'bold' },
+                    formatter: value => value.toFixed(2)
+                },
+                annotation: {
+                        annotations: {
+                            verticalLine: {
+                                type: 'line',
+                                xMin: degrees.indexOf("0°"),
+                                xMax: degrees.indexOf("0°"),
+                                borderColor: 'black',
+                                borderWidth: 2
+                            },
+                            horizontalLine: {
+                                type: 'line',
+                                yMin: 0,
+                                yMax: 0,
+                                borderColor: 'black',
+                                borderWidth: 2
+                            }
+                        }
+                    }
+                },
+        },
+        plugins: [ChartDataLabels]
+    });
+});
+</script>
+
+{% endblock %}
